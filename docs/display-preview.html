@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini AQM display preview</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px 16px; background: #e9e9e6; color: #141414;
+         font: 15px/1.45 Arial, sans-serif; }
+  main { max-width: 430px; margin: auto; }
+  .panel { width: min(100%, 402px); aspect-ratio: 4 / 3; container-type: inline-size;
+           border: 1px solid #000; background: #fff; color: #000; }
+  .screen { height: 100%; padding: 4cqw 6cqw; display: grid;
+            grid-template-rows: 9cqw 29cqw 16cqw 10cqw; }
+  header { border-bottom: 2px solid #000; display: flex; align-items: flex-start;
+           justify-content: space-between; font-size: 4cqw; font-weight: 700; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 2px solid #000; }
+  .cell { padding: 2cqw 3cqw 1cqw 0; min-width: 0; }
+  .cell + .cell { padding-left: 4cqw; border-left: 2px solid #000; }
+  .metric { font-size: 4cqw; font-weight: 700; line-height: 1.15; }
+  .value { display: block; font-size: 12cqw; font-weight: 750; line-height: 1.15;
+           font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
+  .secondary .value { display: inline; font-size: 6cqw; margin-right: 1cqw; }
+  .unit { font-size: 3.4cqw; white-space: nowrap; }
+  footer { padding-top: 1.4cqw; display: grid; grid-template-columns: 1fr 1fr;
+           font: 700 3.2cqw/1.35 monospace; }
+  footer span + span { padding-left: 4cqw; }
+  .controls { width: min(100%, 402px); display: flex; flex-wrap: wrap;
+              gap: 6px; margin-top: 18px; }
+  button { background: white; border: 1px solid #141414; border-radius: 0;
+           padding: 7px 10px; font: inherit; color: inherit; cursor: pointer; }
+  #status { min-height: 3em; margin: 9px 0; }
+</style>
+</head>
+<body>
+<main>
+  <section class="panel" aria-label="400 by 300 e-paper display">
+    <div class="screen">
+      <header><span>AIR QUALITY</span><span id="frame-time">00:05:00</span></header>
+      <div class="row">
+        <div class="cell"><div class="metric">CO₂</div><span class="value" id="co2">816</span><span class="unit">ppm</span></div>
+        <div class="cell"><div class="metric">PM2.5</div><span class="value" id="pm">12.8</span><span class="unit">µg/m³</span></div>
+      </div>
+      <div class="row secondary">
+        <div class="cell"><div class="metric">Temperature</div><span class="value" id="temp">21.6</span><span class="unit">°C</span></div>
+        <div class="cell"><div class="metric">Humidity</div><span class="value" id="rh">57</span><span class="unit">% RH</span></div>
+      </div>
+      <footer><span id="co2-time">CO₂ 00:05:00</span><span id="pm-time">PM 00:04:55</span></footer>
+    </div>
+  </section>
+  <div class="controls" aria-label="Simulation controls">
+    <button id="motion" type="button">Detect motion</button>
+    <button id="short" type="button">+30 seconds</button>
+    <button id="long" type="button">+2 minutes</button>
+    <button id="reset" type="button">Reset preview</button>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  const get = id => document.getElementById(id);
+  const clock = seconds => new Date(seconds * 1000).toISOString().slice(11, 19);
+  let state;
+
+  function draw() {
+    const { frame, now, activeUntil, refreshes, burstEnd } = state;
+    get('frame-time').textContent = clock(frame.time);
+    get('co2').textContent = frame.co2.value;
+    get('pm').textContent = frame.pm.value.toFixed(1);
+    get('temp').textContent = frame.co2.temp.toFixed(1);
+    get('rh').textContent = frame.co2.rh;
+    get('co2-time').textContent = 'CO₂ ' + clock(frame.co2.time);
+    get('pm-time').textContent = 'PM ' + clock(frame.pm.time);
+    const mode = now < activeUntil ? 'Recent motion' : 'Quiet';
+    const sampling = burstEnd > now ? ' · PM sampling' : '';
+    get('status').textContent = clock(now) + ' · ' + mode + sampling +
+      ' · ' + refreshes + ' screen refreshes';
+  }
+
+  function refresh(visit = false) {
+    const { now, activeUntil, frame, co2, pm } = state;
+    if (now >= activeUntil || now - frame.time < 30) return;
+    const changed = Math.abs(co2.value - frame.co2.value) >= 50 ||
+      Math.abs(co2.temp - frame.co2.temp) >= 0.3 ||
+      Math.abs(co2.rh - frame.co2.rh) >= 2 ||
+      Math.abs(pm.value - frame.pm.value) >= 2 || pm.time !== frame.pm.time;
+    if (!visit && !changed) return;
+    state.frame = { time: now, co2, pm };
+    state.refreshes++;
+  }
+
+  function scheduleParticulate() {
+    const { now, activeUntil, burstEnd, lastPmStart } = state;
+    const interval = now < activeUntil ? 300 : 1800;
+    if (burstEnd <= now && now - lastPmStart >= interval) {
+      state.lastPmStart = now;
+      state.burstEnd = now + 75;
+    }
+  }
+
+  function advance(seconds) {
+    for (let i = 0; i < seconds; i++) {
+      const now = ++state.now;
+      if (now % 30 === 0) {
+        state.co2 = { time: now, value: state.co2.value + 22, temp: 21.7, rh: 58 };
+      }
+      if (now === state.burstEnd) {
+        state.pm = { time: now, value: Math.max(0, state.pm.value - 2.4) };
+      }
+      scheduleParticulate();
+      refresh();
+    }
+    draw();
+  }
+
+  function motion() {
+    const visit = state.now >= state.activeUntil;
+    state.activeUntil = state.now + 120;
+    scheduleParticulate();
+    refresh(visit);
+    draw();
+  }
+
+  function reset() {
+    const co2 = { time: 300, value: 816, temp: 21.6, rh: 57 };
+    const pm = { time: 295, value: 12.8 };
+    state = {
+      now: 1200, activeUntil: 0, lastPmStart: 220, burstEnd: 295, refreshes: 0,
+      co2: { time: 1200, value: 905, temp: 21.7, rh: 58 }, pm,
+      frame: { time: 300, co2, pm }
+    };
+    draw();
+  }
+
+  get('motion').addEventListener('click', motion);
+  get('short').addEventListener('click', () => advance(30));
+  get('long').addEventListener('click', () => advance(120));
+  get('reset').addEventListener('click', reset);
+  reset();
+</script>
+</body>
+</html>

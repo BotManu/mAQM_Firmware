@@ -1,36 +1,12 @@
 #ifndef SCD4X_H
 #define SCD4X_H
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
-typedef enum {
-    SCD4X_IO_OK,
-    SCD4X_IO_NACK,
-    SCD4X_IO_BUS_LOW,
-    SCD4X_IO_FAILED
-} Scd4xIoResult;
+#include "sensirion_bus.h"
 
 typedef struct {
-    void *context;
-    uint32_t (*now_ms)(void *context);
+    SensirionBus bus;
     void (*power)(void *context, bool enabled);
-    Scd4xIoResult (*write)(void *context, uint8_t address, const uint8_t *data,
-                          size_t length);
-    Scd4xIoResult (*read)(void *context, uint8_t address, uint8_t *data,
-                         size_t length);
 } Scd4xPort;
-
-typedef enum {
-    SCD4X_OK,
-    SCD4X_IO_ERROR,
-    SCD4X_NACK,
-    SCD4X_BUS_LOW,
-    SCD4X_CRC_ERROR,
-    SCD4X_INVALID_SAMPLE,
-    SCD4X_READY_TIMEOUT
-} Scd4xFault;
 
 typedef struct {
     bool has_sample;
@@ -38,7 +14,7 @@ typedef struct {
     uint16_t co2_ppm;
     int32_t temperature_millic;
     uint32_t humidity_millipct;
-    Scd4xFault fault;
+    SensorFault fault;
 } Scd4xReading;
 
 typedef enum {

@@ -13,4 +13,11 @@ typedef struct {
     uint32_t humidity_millipct;
 } StationSnapshot;
 
+typedef struct {
+    bool has_sample;
+    bool stale;
+    uint32_t sampled_at_ms;
+    uint16_t mass_tenths[4];
+} ParticulateSnapshot;
+
 #endif
