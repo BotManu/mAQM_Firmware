@@ -88,6 +88,47 @@ static bool panel_load_full_lut(Panel *panel)
            command(panel, 0x24, EPD_4IN2_lut_bb, 36);
 }
 
+static bool send_partial(Panel *panel)
+{
+    enum { STRIDE = PANEL_WIDTH / 8 };
+    unsigned left = STRIDE, right = 0, top = PANEL_HEIGHT, bottom = 0;
+    for (unsigned y = 0; y < PANEL_HEIGHT; ++y) {
+        for (unsigned x = 0; x < STRIDE; ++x) {
+            unsigned index = y * STRIDE + x;
+            if (panel->previous[index] == panel->frame[index]) continue;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            bottom = y;
+        }
+    }
+    if (left == STRIDE) {
+        /* Periodic refresh still runs when the image did not change. */
+        left = top = 0;
+        right = STRIDE - 1;
+        bottom = PANEL_HEIGHT - 1;
+    }
+    unsigned start = left * 8, end = right * 8 + 7;
+    const uint8_t window[] = {
+        start >> 8, start, end >> 8, end, top >> 8, top, bottom >> 8, bottom, 1
+    };
+    if (!panel_load_full_lut(panel) || !command(panel, 0x91, NULL, 0) ||
+        !command(panel, 0x90, window, sizeof window)) return false;
+
+    /* Restore both image planes after power gating. */
+    const uint8_t *planes[] = { panel->previous, panel->frame };
+    const uint8_t opcodes[] = {0x10, 0x13};
+    for (unsigned plane = 0; plane < 2; ++plane) {
+        if (!command(panel, opcodes[plane], NULL, 0)) return false;
+        for (unsigned y = top; y <= bottom; ++y) {
+            if (!panel->port.write(true, planes[plane] + y * STRIDE + left, right - left + 1)) {
+                return false;
+            }
+        }
+    }
+    return command(panel, 0x12, NULL, 0);
+}
+
 static bool send_frame(Panel *panel)
 {
     static const uint8_t black_row[PANEL_WIDTH / 8];
@@ -95,11 +136,11 @@ static bool send_frame(Panel *panel)
         !command(panel, 0x30, (const uint8_t[]){0x3c}, 1) ||
         !command(panel, 0x61, (const uint8_t[]){1, 0x90, 1, 0x2c}, 4) ||
         !command(panel, 0x82, (const uint8_t[]){0x12}, 1) ||
-        !command(panel, 0x50, (const uint8_t[]){0x97}, 1) ||
-        !panel_load_full_lut(panel) ||
-        !command(panel, 0x10, NULL, 0)) {
+        !command(panel, 0x50, (const uint8_t[]){0x97}, 1)) {
         return false;
     }
+    if (panel->previous) return send_partial(panel);
+    if (!panel_load_full_lut(panel) || !command(panel, 0x10, NULL, 0)) return false;
     for (unsigned row = 0; row < PANEL_HEIGHT; ++row) {
         if (!panel->port.write(true, black_row, sizeof black_row)) {
             return false;
@@ -118,9 +159,17 @@ static void transition(Panel *panel, PanelPhase phase, uint32_t now, uint32_t wa
 
 void panel_start(Panel *panel, uint32_t now, const uint8_t *frame)
 {
+    panel_start_partial(panel, now, frame, NULL);
+}
+
+void panel_start_partial(Panel *panel, uint32_t now, const uint8_t *frame,
+                         const uint8_t *previous)
+{
     panel->frame = frame;
+    panel->previous = previous;
+    if (panel->port.power) panel->port.power(true);
     panel->port.reset(false);
-    transition(panel, PANEL_RESET_LOW, now, 10);
+    transition(panel, PANEL_SUPPLY_WAIT, now, 20);
 }
 
 PanelResult panel_step(Panel *panel, uint32_t now)
@@ -131,6 +180,9 @@ PanelResult panel_step(Panel *panel, uint32_t now)
 
     switch (panel->phase) {
     case PANEL_IDLE:
+        return PANEL_PENDING;
+    case PANEL_SUPPLY_WAIT:
+        transition(panel, PANEL_RESET_LOW, now, 10);
         return PANEL_PENDING;
     case PANEL_RESET_LOW:
         panel->port.reset(true);
@@ -164,6 +216,7 @@ PanelResult panel_step(Panel *panel, uint32_t now)
                 return PANEL_PENDING;
             }
             if (panel->saw_busy &&
+                (!panel->previous || command(panel, 0x92, NULL, 0)) &&
                 command(panel, 0x50, (const uint8_t[]){0xf7}, 1) &&
                 command(panel, 0x02, NULL, 0)) {
                 transition(panel, PANEL_OFF_WAIT, now, 20);
@@ -172,6 +225,7 @@ PanelResult panel_step(Panel *panel, uint32_t now)
         }
         if (panel->phase == PANEL_OFF_WAIT &&
             command(panel, 0x07, (const uint8_t[]){0xa5}, 1)) {
+            if (panel->port.power) panel->port.power(false);
             panel->phase = PANEL_IDLE;
             return PANEL_DONE;
         }
@@ -179,6 +233,7 @@ PanelResult panel_step(Panel *panel, uint32_t now)
     }
 
     panel->port.reset(false);
+    if (panel->port.power) panel->port.power(false);
     panel->phase = PANEL_IDLE;
     return PANEL_FAILED;
 }

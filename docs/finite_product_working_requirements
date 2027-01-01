@@ -1,0 +1,36 @@
+n_CO2_PM_max_mins = 20
+n_CO2_PM_min_mins = 4
+n_sensor_sampling_delta_s = 5
+n_sensors_samples_when_triggered = 12
+n_minutes_inactivity = 15
+
+The finite product should:
+- the software should not use a real time os
+- the software should put everything to sleep when it's not needed: turn off co2 and pm sensors, put the hdc sensor to sleep,  turn off power to the display, put the E5 lora module to sleep using lora uart, put the flash to sleep.
+- the mcu should be woken from sleep in the following cases: rtc schedule interrupt; PIR interrupt IF it is more than [n_minutes_inactivity] minutes since the last user activity (meaning that if no input has been received form the user: pir or user interractions-button, nfc for more than [n_minutes_inactivity] minutes, then any pir activity should wake the mcu, then the system should analyze if it's the case to update the sensors and the display); NFC communication; user button short press, double press, long press.
+- get the temperature and humidity source of truth from the HDC sensor
+- sample the CO2 sensor once per minute (at most): have the capability to adjust when sensing variations: from once per [n_CO2_PM_max_mins] minutes to once per [n_CO2_PM_min_mins] minutes. CO2 sampling must not use a low power setting of the sensor, as accuracy matters more. The sensor should be allowed to warm up before useful measurements.
+- when sampling, all the sensors should use [n_sensors_samples_when_triggered] at the intervals of [n_sensor_sampling_delta_s] seconds.
+- sampling of the pm sensor should be done simultaneously to that of the co2 as they share the same power line.
+- the display updates as follows: one full update for every five partial updates.
+- the display should be updated at least once per 30 minutes
+- IF there is user presence or interactions detected (less than 15 minutes from the last user activity) then the display is updated every time there is new data to show.
+- given the fact that the stm32 would very often go to sleep, the flash should be used to hold 
+non-volatile data, like how often the air parameters change or other such required data.
+
+THE UX and UI:
+- there is one user button: short press, double press and long press (more than 2s) as different actions:
+    - short press cycles through 4 different screens: 
+        1: CO2 and Temperature oriented - minimal PM plus batt icon
+        2: CO2 and PM oriented - minimal temp + batt icon
+        3: Temperature and humidity oriented - has battery measured voltage and calculated percentage along with the battery level icon.
+        4: Temperature + date (and hour : minutes) oriented - minimal CO2 and batt level icon.
+    - double press would show lora connection details read from e5 module - read this only once from the e5, store them in the flash and only check if they changed once in a month. also this action, followed by another double press puts the device in lora pairing - searching for lorawan network.
+    - long press enables switching between 3 screen color inversion: none, permanent, according to light intensity read from the sensor (add hysteresis and some delays there) day/light normal, low light/night - colors inverted.
+        
+- there is one LED GREEN : should lit when all the values are below the "dangerous" EU regulated values
+- there is one LED RED : should lit when there is at least one of CO2 / PM above the EU regulated healthy values 
+The leds should lit simultaneously in bursts of 0.5s, every 15s. They also have a PWM to make them less bright - let's say 30%
+- there is the Epaper Display. Keep its design simple for now but respecting the above indications regarding different screens to be shown.
+
+For now, disable the NFC functionality as that is linked to a future mobile application.

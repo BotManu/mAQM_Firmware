@@ -16,8 +16,9 @@ CFLAGS += $(CPU) -std=c11 -Os -g3 -Wall -Wextra -ffunction-sections -fdata-secti
 LDFLAGS += $(CPU) -TSTM32F411RETX_FLASH.ld --specs=nano.specs --specs=nosys.specs \
            -Wl,--gc-sections,-Map=$(TARGET).map
 
-HAL_MODULES := hal hal_adc hal_cortex hal_dma hal_gpio hal_i2c hal_pwr hal_rcc hal_spi hal_uart
+HAL_MODULES := hal hal_adc hal_cortex hal_dma hal_gpio hal_i2c hal_pwr hal_rcc hal_rtc hal_rtc_ex hal_spi hal_uart
 SOURCES := Core/Src/main.c Core/Src/system_stm32f4xx.c Board/board.c \
+           App/product.c App/product_display.c Drivers/product_flash.c Drivers/product_radio.c \
            App/station.c App/telemetry.c App/debug_log.c App/presence.c App/display.c \
            App/font16.c App/font24.c Drivers/panel.c Drivers/scd4x.c Drivers/sen55.c Drivers/sensirion_bus.c \
            $(addprefix $(HAL)/Src/stm32f4xx_,$(addsuffix .c,$(HAL_MODULES)))

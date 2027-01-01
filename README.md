@@ -1,32 +1,33 @@
-# Mini AQM firmware
+# Mini AQM V2 firmware
 
-The firmware targets the prototype's STM32F411RET6. SCD4x and SEN55 share I²C2 at 100 kHz (PB10 SCL and PB9 SDA). PD2 enables the CO₂ rail, PB4 enables the PM rail, and USART6 (PC6 TX and PC7 RX) carries the console. The clock and pin mapping come from the sibling prototype.
+The STM32F411 firmware runs a bare-metal event loop. See the [product requirements](docs/finite_product_working_requirements) and [V2 schematic](hardware-schematics/Schematic_Mini-AQM-V2_2026-12-27.svg).
 
-The [display and battery sampling design](docs/display-and-power.md) includes an interactive 400 × 300 display preview. The firmware uses full refreshes initiated by recent PIR activity. It selects the MCP3221 if it responds and otherwise reads the board's PA7 PIR input. Bench defaults read CO₂ approximately every 30 seconds and collect PM in 75-second bursts. Low-battery policy depends on the battery manager.
+## Build and service
 
-## Build
+Put GNU Make and the Arm GNU toolchain on PATH, then run `make` from this directory. The STM32CubeIDE Windows installation includes both under its `plugins` directory. Program `build/mAQM_Firmware.hex` with ST-LINK and verify it after writing.
 
-Put GNU Make and the Arm GNU toolchain on PATH, then run `make` from this directory. The STM32CubeIDE Windows installation includes both under its `plugins` directory. The build produces ELF, HEX, and BIN files in `build/`. Use the ELF or HEX for programming with ST-LINK.
+Connect to USART6 on PC6 TX and PC7 RX at **115200 baud, 8N1**. Set the display clock by sending `TIME YYYY-MM-DD HH:MM` followed by Enter. The display shows the configured local time. Calendar retention depends on VBAT. The firmware uses LSE when available and can fall back to LSI on an unconfigured backup domain. The fallback needs calibration if wall-clock accuracy matters.
 
-## Serial reporting
+The console emits one CO₂, PM and HDC report per burst and diagnostic events between bursts. `T,1` records have report tick, status, sample tick, CO₂ ppm, HDC temperature in millidegrees Celsius and HDC humidity in thousandths of a percent. `H,1` records have report tick, status, HDC temperature and HDC humidity, independently of CO₂ validity. The SCD41 temperature and humidity fields are never used. `P,1` records have the same header as `T,1` and PM1.0, PM2.5, PM4.0 and PM10.0 in tenths of a microgram per cubic meter. A failed burst retains the previous CO₂ or PM value with its original timestamp and a stale status.
 
-Use the existing USART6 console at **115200 baud, 8N1**. Both modules submit complete CRLF-terminated ASCII records to the same serial writer.
+## Sampling and power
 
-```text
-D,0,INFO,station,boot
-T,1,0,unavailable,,,,
-D,5000,INFO,sen55,PM burst requested
-D,36544,INFO,scd4x,first measurement
-T,1,37005,valid,36544,650,24998,47999
-D,80200,INFO,sen55,first measurement
-P,1,81005,valid,80200,22,25,26,26
-```
+- PB4 enables the shared 5 V boost supply and PD2 enables the downstream CO₂ regulator. The SCD41 uses standard five-second periodic mode. The SEN55 starts on the same power-up. After 60 seconds of warm-up, the firmware schedules 12 synchronized sample slots, five seconds apart. Each sensor needs eight valid readings for its mean. HDC302x uses trigger-on-demand mode and returns to idle between reads.
+- Burst starts are at least four minutes apart. The maximum quiet interval is 20 minutes and falls as the measured values change. Presence can bring a burst forward to ten minutes when the configured interval is longer. The internal five-second samples produce one published CO₂ value per burst.
+- The display supply is switched off after sleep or recovery. SPI flash enters deep power-down between accesses. The LoRa-E5 receives a UART sleep command and firmware reports when it did not confirm sleep.
+- The Cortex-M uses Sleep with SysTick suspended when timing allows. The RTC wakes the application at one-second resolution. After 15 minutes without motion or button activity, TIM2 triggers PA7 conversions and the ADC analog watchdog can wake the CPU on motion. The V2 PIR signal is analog and requires the ADC clock to stay available for interrupt wake. The PC13 user button uses EXTI and NFC is disabled.
+- Settings use alternating records in the last two sectors of the W25Q16, with checksum validation and read-back. The stored adaptive interval is written at most hourly through the background policy. Inversion and radio identity are saved after changes.
 
-- `T` identifies telemetry. The remaining fields are schema version, report tick in milliseconds, status, sample tick in milliseconds, CO₂ in ppm, temperature in millidegrees Celsius, and relative humidity in thousandths of a percent. Telemetry runs once per second and repeats the latest sample between sensor updates. Ticks are elapsed boot time modulo 2³².
-- `P` identifies particulate telemetry. The remaining fields are schema version, report tick, status, sample tick, and PM1.0, PM2.5, PM4.0, and PM10.0 mass concentrations in tenths of a microgram per cubic meter. It uses the same one-second cadence. Unavailable records have five empty sample fields.
-- `unavailable` means there is no accepted sample yet. The sample fields are empty. `stale` carries the last accepted sample and its original tick after a fault or after 90 seconds for CO₂ and 60 minutes for PM. `valid` means the sample is fresh.
-- `D` identifies debug output. The remaining fields are tick in milliseconds, severity, module, and message. Debug reports boot, the first measurement, fault changes, and recovery.
+## User controls
 
-During bring-up the board enables the PM rail as the prototype did. The SCD4x startup sequence wakes the sensor, stops any measurement left running, reinitializes the sensor, and starts low-power periodic measurements. The SEN55 collects a burst at startup, then every 30 minutes while quiet or as early as five minutes after the previous request during recent motion. The PM rail stays enabled across both sensors' retries.
+- **Short press** cycles CO₂/temperature, CO₂/PM, temperature/humidity with measured battery voltage and estimated percentage, and temperature/date/time. It closes the radio screen when that screen is open.
+- **Double press** opens the LoRaWAN screen. A second double press on that screen requests an OTAA join using the E5's provisioned region and credentials. The firmware caches the public identity fields and refreshes the cache after 30 days when the RTC calendar is valid.
+- **Long press** cycles normal, permanently inverted, and automatic inversion. Automatic inversion uses TSL2572 readings, separate light/dark thresholds, and a 15-second confirmation period.
+- The panel gets one full refresh at startup or after a panel fault, then alternates five partial refreshes with one full refresh. It refreshes at least every 30 minutes when the panel is operating, and on new readings during the 15-minute activity window.
+- Green and red use a common 15-second blink cadence. Each selected color pulses for 0.5 seconds at 30% PWM. Green indicates all tracked readings are within the configured thresholds. Red indicates at least one valid CO₂ or PM reading is above its threshold. Unknown readings suppress green.
 
-Both sensors wait for readiness and validate each response word's CRC. On failure the SCD4x cycles its rail. A SEN55 fault ends the batch and the driver stops measurement or resets the device if stopping fails. Each stream retains its own last accepted sample. Debug distinguishes a NACK from a transfer failure with SDA or SCL still low.
+The LED thresholds are provisional indoor product indicators: 1,000 ppm CO₂, 25 µg/m³ PM2.5 and 45 µg/m³ PM10. The EU PM figures are ambient-air averaging limits and the instantaneous burst comparison cannot establish legal compliance. Confirm the desired indoor alarm policy before release. [Directive (EU) 2024/2881](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A32024L2881)
+
+## Bench acceptance
+
+A first burst takes about two minutes. Look for V2 boot, sensor rails on, warm-up, sensor rails off, then the CO₂/PM/HDC valid counts. Verify the three sensor addresses, rail voltage and off-state leakage on the assembled board. Check the measured battery voltage against a meter. Exercise each gesture, the five-partial/one-full cycle, dark/light transitions, the RTC and PIR wakes, and the 30-minute unattended refresh. Confirm both LEDs with valid threshold-crossing readings and verify LoRa sleep and a provisioned network join.
