@@ -494,15 +494,27 @@ static void console_step(Product *product)
         if (byte == '\r' || byte == '\n') {
             if (!product->console_length) continue;
             product->console_line[product->console_length] = 0;
-            unsigned y, m, d, h, min;
-            char extra;
-            bool parsed = sscanf(product->console_line, "TIME %u-%u-%u %u:%u%c",
-                                 &y, &m, &d, &h, &min, &extra) == 5;
-            bool valid = parsed && board_rtc_set(y, m, d, h, min);
-            log_event(product, valid ? DEBUG_INFO : DEBUG_WARN, "rtc",
-                      valid ? "clock set" : parsed ? "RTC rejected date or time" :
-                      "expected TIME YYYY-MM-DD HH:MM");
-            if (valid) product->display_dirty = true;
+            char timestamp[20];
+            if (strcmp(product->console_line, "TIME?") == 0) {
+                bool valid = board_rtc_read(timestamp);
+                log_event(product, valid ? DEBUG_INFO : DEBUG_WARN, "rtc",
+                          valid ? timestamp : "clock unavailable");
+            } else {
+                unsigned y, m, d, h, min, sec = 0;
+                char extra;
+                bool parsed = sscanf(product->console_line, "TIME %4u-%2u-%2u %2u:%2u:%2u%c",
+                                     &y, &m, &d, &h, &min, &sec, &extra) == 6;
+                if (!parsed) {
+                    parsed = sscanf(product->console_line, "TIME %4u-%2u-%2u %2u:%2u%c",
+                                    &y, &m, &d, &h, &min, &extra) == 5;
+                }
+                bool valid = parsed && board_rtc_set(y, m, d, h, min, sec) &&
+                             board_rtc_read(timestamp);
+                log_event(product, valid ? DEBUG_INFO : DEBUG_WARN, "rtc",
+                          valid ? timestamp : parsed ? "RTC rejected date or time" :
+                          "expected TIME YYYY-MM-DD HH:MM:SS");
+                if (valid) product->display_dirty = true;
+            }
             product->console_length = 0;
         } else if (product->console_length < sizeof product->console_line - 1) {
             product->console_line[product->console_length++] = (char)byte;

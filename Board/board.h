@@ -26,7 +26,9 @@ bool board_button(void);
 void board_indicators(bool green, bool red);
 void board_product_sleep(bool pir_watch);
 bool board_pir_interrupt(void);
-bool board_rtc_set(unsigned year, unsigned month, unsigned day, unsigned hour, unsigned minute);
+bool board_rtc_set(unsigned year, unsigned month, unsigned day, unsigned hour, unsigned minute,
+                   unsigned second);
+bool board_rtc_read(char timestamp[20]);
 uint32_t board_calendar_minutes(char date[11], char time[6]);
 bool board_console_byte(uint8_t *byte);
 bool board_radio_send(const char *command);

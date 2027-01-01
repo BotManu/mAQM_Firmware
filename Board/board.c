@@ -574,40 +574,55 @@ static unsigned days_in_month(unsigned year, unsigned month)
     return days[month - 1] + (month == 2 && year % 4 == 0);
 }
 
-bool board_rtc_set(unsigned year, unsigned month, unsigned day, unsigned hour, unsigned minute)
+bool board_rtc_set(unsigned year, unsigned month, unsigned day, unsigned hour, unsigned minute,
+                   unsigned second)
 {
     if (!rtc_ready || year < 2000 || year > 2099 || month < 1 || month > 12 ||
-        day < 1 || day > days_in_month(year, month) || hour > 23 || minute > 59) return false;
+        day < 1 || day > days_in_month(year, month) || hour > 23 || minute > 59 ||
+        second > 59) return false;
     unsigned days = 0;
     for (unsigned y = 2000; y < year; ++y) days += 365 + (y % 4 == 0);
     for (unsigned m = 1; m < month; ++m) days += days_in_month(year, m);
     RTC_DateTypeDef date = { .Year = year - 2000, .Month = month, .Date = day,
                             .WeekDay = (days + day + 4) % 7 + 1 };
-    RTC_TimeTypeDef time = { .Hours = hour, .Minutes = minute };
+    RTC_TimeTypeDef time = { .Hours = hour, .Minutes = minute, .Seconds = second };
     if (HAL_RTC_SetDate(&rtc, &date, RTC_FORMAT_BIN) != HAL_OK ||
         HAL_RTC_SetTime(&rtc, &time, RTC_FORMAT_BIN) != HAL_OK) return false;
     HAL_RTCEx_BKUPWrite(&rtc, RTC_BKP_DR0, 0x41514d31u);
     return true;
 }
 
-uint32_t board_calendar_minutes(char date_text[11], char time_text[6])
+static bool rtc_calendar(RTC_DateTypeDef *date, RTC_TimeTypeDef *time)
 {
-    if (!rtc_ready || HAL_RTCEx_BKUPRead(&rtc, RTC_BKP_DR0) != 0x41514d31u) {
-        strcpy(date_text, "Set clock");
-        strcpy(time_text, "--:--");
-        return 0;
-    }
+    if (!rtc_ready || HAL_RTCEx_BKUPRead(&rtc, RTC_BKP_DR0) != 0x41514d31u) return false;
+    if (HAL_RTC_GetTime(&rtc, time, RTC_FORMAT_BIN) != HAL_OK ||
+        HAL_RTC_GetDate(&rtc, date, RTC_FORMAT_BIN) != HAL_OK) return false;
+    return date->Year <= 99 && date->Month >= 1 && date->Month <= 12 &&
+           date->Date >= 1 && date->Date <= days_in_month(2000u + date->Year, date->Month) &&
+           time->Hours <= 23 && time->Minutes <= 59 && time->Seconds <= 59;
+}
+
+bool board_rtc_read(char timestamp[20])
+{
     RTC_TimeTypeDef time;
     RTC_DateTypeDef date;
-    HAL_RTC_GetTime(&rtc, &time, RTC_FORMAT_BIN);
-    HAL_RTC_GetDate(&rtc, &date, RTC_FORMAT_BIN);
-    unsigned year = 2000u + date.Year;
-    if (date.Year > 99 || date.Month < 1 || date.Month > 12 || date.Date < 1 || date.Date > 31 ||
-        time.Hours > 23 || time.Minutes > 59) {
+    if (!rtc_calendar(&date, &time)) return false;
+    snprintf(timestamp, 20, "%04u-%02u-%02u %02u:%02u:%02u",
+             2000u + date.Year, date.Month % 100u, date.Date % 100u,
+             time.Hours % 100u, time.Minutes % 100u, time.Seconds % 100u);
+    return true;
+}
+
+uint32_t board_calendar_minutes(char date_text[11], char time_text[6])
+{
+    RTC_TimeTypeDef time;
+    RTC_DateTypeDef date;
+    if (!rtc_calendar(&date, &time)) {
         strcpy(date_text, "Set clock");
         strcpy(time_text, "--:--");
         return 0;
     }
+    unsigned year = 2000u + date.Year;
     snprintf(date_text, 11, "%04u-%02u-%02u", year, date.Month % 100u, date.Date % 100u);
     snprintf(time_text, 6, "%02u:%02u", time.Hours % 100u, time.Minutes % 100u);
     unsigned days = date.Date;
